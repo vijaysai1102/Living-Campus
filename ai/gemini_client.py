@@ -1,9 +1,13 @@
 import json
 import re
 from groq import Groq
-from config.settings import GROQ_API_KEY, GROQ_MODEL
+from config.settings import GROQ_API_KEY, GROQ_FALLBACK_MODEL, GROQ_MODEL
 
 _client = None
+MAX_REPLY_TOKENS = 1024
+# gpt-oss spends completion tokens on hidden reasoning before the JSON answer.
+REASONING_TOKEN_ALLOWANCE = 1200
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
 def _get_client() -> Groq:
@@ -15,27 +19,43 @@ def _get_client() -> Groq:
     return _client
 
 
+def _is_missing_model(err: str) -> bool:
+    return "404" in err or "model_not_found" in err or "does not exist" in err or "decommissioned" in err
+
+
+def _request_options(model: str) -> dict:
+    """Keep model reasoning out of the visible reply, using each family's own switch."""
+    if model.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": "low", "max_tokens": MAX_REPLY_TOKENS + REASONING_TOKEN_ALLOWANCE}
+    if model.startswith("qwen/"):
+        return {"reasoning_format": "hidden", "max_tokens": MAX_REPLY_TOKENS}
+    return {"max_tokens": MAX_REPLY_TOKENS}
+
+
 def generate_response(prompt: str) -> dict:
     client = _get_client()
-    try:
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.85,
-            max_tokens=1024
-        )
-        raw = response.choices[0].message.content.strip()
-        return _parse_response(raw)
-    except Exception as e:
-        err = str(e)
-        if "429" in err or "rate" in err.lower():
-            raise QuotaExceededError("Groq rate limit hit. Wait a moment and try again.")
-        if "404" in err or "model_not_found" in err or "does not exist" in err:
-            raise ModelNotFoundError(
-                f"Groq model '{GROQ_MODEL}' was not found or has been deprecated. "
-                "Please update GROQ_MODEL in your .env or Streamlit secrets (recommended: 'qwen/qwen3.8-27b')."
+    models = [GROQ_MODEL] + ([GROQ_FALLBACK_MODEL] if GROQ_FALLBACK_MODEL and GROQ_FALLBACK_MODEL != GROQ_MODEL else [])
+    for model in models:
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.85,
+                **_request_options(model),
             )
-        raise
+            raw = (response.choices[0].message.content or "").strip()
+            return _parse_response(raw)
+        except Exception as e:
+            err = str(e)
+            if "429" in err or "rate" in err.lower():
+                raise QuotaExceededError("Groq rate limit hit. Wait a moment and try again.")
+            if _is_missing_model(err):
+                continue
+            raise
+    raise ModelNotFoundError(
+        f"None of the configured Groq models ({', '.join(models)}) are available. "
+        "Update GROQ_MODEL or GROQ_FALLBACK_MODEL in your .env or Streamlit secrets."
+    )
 
 
 def _safe_int(value, default: int) -> int:
@@ -104,6 +124,7 @@ def _parse_bool(value, default: bool = False) -> bool:
 
 
 def _parse_response(raw: str) -> dict:
+    raw = _THINK_BLOCK.sub("", raw).strip()
     cleaned = re.sub(r"```json\s*", "", raw)
     cleaned = re.sub(r"```\s*", "", cleaned).strip()
     # Fix invalid JSON: strip // comments

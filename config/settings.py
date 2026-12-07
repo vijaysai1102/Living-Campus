@@ -19,6 +19,9 @@ THRESHOLDS_PATH = STORY_DIR / "thresholds.json"
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+# Qwen 3.8 is a Groq *preview* model that can be retired at short notice; this production
+# model takes over automatically so the campus keeps talking.
+GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b")
 
 MEMORY_CONTEXT_COUNT = 5
 RAG_TOP_K = 3

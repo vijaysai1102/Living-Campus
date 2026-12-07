@@ -247,6 +247,7 @@ All in `config/settings.py`:
 | Constant | Default | What it controls |
 |---|---|---|
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | LLM model (override in `.env`) |
+| `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-120b` | Production model used automatically if the preview model is retired |
 | `MEMORY_CONTEXT_COUNT` | `5` | How many memories are injected per prompt |
 | `RAG_TOP_K` | `3` | How many campus context items are retrieved |
 | `STAT_MIN` / `STAT_MAX` | `0` / `100` | Emotion and relationship value bounds |
